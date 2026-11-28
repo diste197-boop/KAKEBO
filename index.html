@@ -137,6 +137,10 @@ details .lbl:first-of-type{margin-top:10px}
 .trfb{background:var(--mute)!important}
 .two-col{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .up{color:var(--neg)}
+.kvb{display:flex;justify-content:space-between;align-items:center;gap:12px;width:100%;padding:11px 0;border:0;border-top:1px solid var(--line);background:none;font:inherit;font-size:.92rem;color:inherit;text-align:left}
+.kvb:first-child{border-top:0}.kvb b{font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+.dayhead{display:flex;justify-content:space-between;align-items:center;width:100%;background:var(--soft);border:0;border-radius:8px;padding:9px 10px;margin:8px 0 2px;font:inherit;font-size:.9rem;font-weight:600;color:inherit;text-transform:capitalize;text-align:left}
+.dayhead b{font-variant-numeric:tabular-nums;text-transform:none}
 #toast{position:fixed;left:12px;right:12px;bottom:calc(78px + env(safe-area-inset-bottom));z-index:60;display:none;justify-content:center}
 #toast div{background:#22302a;color:#fff;border-radius:12px;padding:10px 14px;display:flex;gap:14px;align-items:center;max-width:520px;box-shadow:0 4px 14px rgba(0,0,0,.3)}
 #toast button{background:none;border:0;color:#a9d9bf;font-weight:700;padding:0}
@@ -208,7 +212,7 @@ const SUBS_V6 = [
   {id: 'viaggi', name: 'Viaggi e vacanze', cat: 'E'}
 ];
 let subsAdded = 0;
-const APP_VERSION = 'v6';
+const APP_VERSION = 'v7';
 const KEY = 'kakebo.v1', PIN_KEY = 'kakebo.pin', FAIL_KEY = 'kakebo.fail';
 
 /* denaro: sempre in centesimi (interi) per evitare errori di arrotondamento */
@@ -373,11 +377,12 @@ function closeSheet() {
 addEventListener('popstate', () => {
   if (ignorePop > 0) { ignorePop--; return; }
   if (sheetOpen) { sheetOpen = false; sheetRoot.innerHTML = ''; }
+  else if (state.drill) { state.drill = null; render(); }      // tasto Indietro di Android: dalla pagina di dettaglio torna al mese
 });
 
 let lastView = '';
 function render() {
-  const t = state.tab, y = window.scrollY, vk = t + state.day + state.wk + state.mo;
+  const t = state.tab, y = window.scrollY, vk = t + state.day + state.wk + state.mo + (state.drill || '');
   app.innerHTML = t === 'day' ? viewDay() : t === 'week' ? viewWeek() : t === 'month' ? viewMonth() : viewSettings();
   $$('#nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
   $('#fab').hidden = t !== 'day';
@@ -550,8 +555,47 @@ function viewWeek() {
   </main>`;
 }
 
+/* ---------- pagina di dettaglio di una voce (dal Mese) ---------- */
+function openDrill(sub) { state.drill = sub; history.pushState({drill: 1}, ''); render(); }
+function closeDrill() { if (!state.drill) return; state.drill = null; ignorePop++; history.back(); render(); }
+function viewDrill() {
+  const m = state.mo, end = monthEnd(m), id = state.drill, none = id === '__none';
+  const sub = none ? null : db.subs.find(z => z.id === id);
+  const title = none ? 'Senza voce' : (sub ? sub.name : 'Voce eliminata');
+  const match = e => none ? (!e.sub || !db.subs.some(z => z.id === e.sub)) : e.sub === id;
+  const groups = []; let total = 0, n = 0;
+  for (let k = m, g = 0; k <= end && g < 40; k = addDays(k, 1), g++) {
+    const list = (db.days[k]?.exp || []).filter(match).sort((a, c) => a.t - c.t);
+    if (!list.length) continue;
+    const sum = list.reduce((a, e) => a + e.amt, 0); total += sum; n += list.length;
+    groups.push({k, list, sum});
+  }
+  return `
+  <div class="top"><div class="in">
+    <button class="nav-btn" data-act="mprev" aria-label="Mese precedente">‹</button>
+    <div class="datebox"><div class="d" style="text-transform:none">${esc(title)}</div><div class="s">${esc(fmtMonthLong(m))}</div></div>
+    <button class="nav-btn" data-act="mnext" aria-label="Mese successivo">›</button>
+  </div><button class="todaybtn" data-act="drillback">← Torna al mese</button></div>
+  <main>
+    <div class="card" style="padding:4px 12px">
+      <div class="kv"><span>Totale del mese</span><b>${eur(total)}</b></div>
+      <div class="kv"><span>Spese</span><b>${n}</b></div>
+      ${sub ? `<div class="kv"><span>Categoria</span><b><i class="dot c${sub.cat}"></i>${sub.cat} · ${esc(CATS[sub.cat])}</b></div>` : ''}
+    </div>
+    ${groups.length ? groups.map(gr => `<div class="card" style="padding:4px 12px 6px">
+      <button class="dayhead" data-act="gotoday" data-day="${gr.k}"><span>${esc(fmtLong(gr.k))}</span><b>${eur(gr.sum)}</b></button>
+      ${gr.list.map(e => `<button class="exp" data-act="editx" data-id="${e.id}" data-day="${gr.k}">
+        <span class="badge c${e.cat}">${e.cat}</span>
+        <span class="t"><div>${esc(e.desc || (none ? CATS[e.cat] : title))}</div><div class="small mute">${e.m === 'cash' ? 'Contanti' : 'Conto'}${e.imp ? ' · ⚡ impulso' : ''}</div></span>
+        <span class="a">${n2(e.amt)} €</span></button>`).join('')}
+    </div>`).join('') : `<div class="empty">Nessuna spesa per questa voce in ${esc(fmtMonthLong(m))}.</div>`}
+    ${groups.length ? '<div class="small mute" style="margin:6px 2px 0">Tocca una spesa per modificarla, o il giorno per aprirlo.</div>' : ''}
+  </main>`;
+}
+
 /* ---------- vista MESE ---------- */
 function viewMonth() {
+  if (state.drill) return viewDrill();
   const m = state.mo, end = monthEnd(m), prev = addMonths(m, -1);
   const P = periodSums(m, end), Q = periodSums(prev, monthEnd(prev));
   const tk = todayKey(), isCur = tk >= m && tk <= end, isFuture = tk < m;
@@ -582,9 +626,10 @@ function viewMonth() {
       <tr class="fin"><td>Totale</td><td>${cell(P.total)}</td><td>${P.total ? '100%' : '–'}</td><td>${hasPrev ? `<span class="${P.total > Q.total ? 'up' : ''}">${P.total > Q.total ? '+' : ''}${n2(P.total - Q.total)}</span>` : '–'}</td></tr>
     </table>${hasPrev ? `<div class="small mute" style="margin-top:6px">Mese precedente (${esc(fmtMonthShort(prev))}): ${eur(Q.total)}. In rosso se hai speso di più.</div>` : ''}</div>
 
-    ${subRows.length ? `<h3>Dettaglio per voce</h3>
-    <div class="card" style="padding:4px 12px">${subRows.map(x => `<div class="kv"><span><i class="dot c${x.cat}"></i>${esc(x.name)}</span><b>${eur(x.amt)} <span class="small mute">${P.total ? Math.round(x.amt / P.total * 100) : 0}%</span></b></div>`).join('')}
-      ${noSub > 0 ? `<div class="kv"><span class="mute">Senza voce</span><b>${eur(noSub)}</b></div>` : ''}</div>` : ''}
+    ${subRows.length || noSub > 0 ? `<h3>Dettaglio per voce</h3>
+    <div class="card" style="padding:4px 12px">${subRows.map(x => `<button class="kvb" data-act="drill" data-sub="${x.id}"><span><i class="dot c${x.cat}"></i>${esc(x.name)}</span><b>${eur(x.amt)} <span class="small mute">${P.total ? Math.round(x.amt / P.total * 100) : 0}%</span> <span class="mute">›</span></b></button>`).join('')}
+      ${noSub > 0 ? `<button class="kvb" data-act="drill" data-sub="__none"><span class="mute">Senza voce</span><b>${eur(noSub)} <span class="mute">›</span></b></button>` : ''}</div>
+    <div class="small mute" style="margin:6px 2px 0">Tocca una voce per vedere le spese giorno per giorno.</div>` : ''}
 
     <h3>Saldo del mese</h3>
     <div class="card">${balTable(bo, P, bc, 'Iniziale (1°)')}</div>
@@ -675,8 +720,9 @@ const radio = (sh, name) => sh.querySelector(`input[name="${name}"]:checked`)?.v
 function openExpSheet(id, pre) { openEntrySheet('exp', id, pre); }
 function openTrfSheet(id) { openEntrySheet('trf', id); }
 /* un'unica finestra per spese e trasferimenti (per i nuovi movimenti c'è l'interruttore in alto) */
-function openEntrySheet(kind, id, pre) {
-  const d = db.days[state.day];
+function openEntrySheet(kind, id, pre, dayKey) {
+  const dk = dayKey || state.day;
+  const d = db.days[dk];
   const e = id ? (kind === 'exp' ? d?.exp : d?.trf)?.find(x => x.id === id) : null;
   const isNew = !e, v = e || pre || {};
   const cat = v.cat || db.settings.lastCat || 'S', sub = v.cat ? v.sub : db.settings.lastSub, m = v.m || db.settings.lastMethod || 'conto';
@@ -731,7 +777,7 @@ function openEntrySheet(kind, id, pre) {
       if (kindNow() === 'exp') {
         const {cat: c, sub: sb} = readCat($('#f-cat', sh).value), mm = radio(sh, 'm'), desc = $('#f-desc', sh).value.trim(), imp = $('#f-imp', sh).checked;
         if (e) Object.assign(e, {amt: a, cat: c, sub: sb, m: mm, desc, imp});
-        else ensureDay(state.day).exp.push({id: uid(), amt: a, cat: c, sub: sb, m: mm, desc, imp, t: Date.now()});
+        else ensureDay(dk).exp.push({id: uid(), amt: a, cat: c, sub: sb, m: mm, desc, imp, t: Date.now()});
         db.settings.lastCat = c; db.settings.lastSub = sb || null; db.settings.lastMethod = mm;
         if ($('#f-rec', sh)?.checked) {
           const name = desc || subName(sb) || CATS[c];
@@ -743,7 +789,7 @@ function openEntrySheet(kind, id, pre) {
         if (from === to) return err('Scegli due conti diversi');
         if (!tracked(from) && !tracked(to)) return err('Almeno uno dei due deve essere Conto o Contanti');
         if (e) Object.assign(e, {amt: a, from, to, note});
-        else ensureDay(state.day).trf.push({id: uid(), amt: a, from, to, note, t: Date.now()});
+        else ensureDay(dk).trf.push({id: uid(), amt: a, from, to, note, t: Date.now()});
       }
       save(); closeSheet(); render();
     };
@@ -753,14 +799,14 @@ function openEntrySheet(kind, id, pre) {
     const del = $('#f-del', sh);
     if (del) del.onclick = () => {
       if (!confirm(kind === 'exp' ? 'Eliminare questa spesa?' : 'Eliminare questo trasferimento?')) return;
-      d[kind === 'exp' ? 'exp' : 'trf'] = list().filter(x => x.id !== id); pruneDay(state.day); save(); closeSheet(); render();
+      d[kind === 'exp' ? 'exp' : 'trf'] = list().filter(x => x.id !== id); pruneDay(dk); save(); closeSheet(); render();
     };
     const dup = $('#f-dup', sh);
     if (dup) dup.onclick = () => {
       const copy = {...e, id: uid(), t: Date.now()}; list().push(copy); save(); closeSheet(); render();
       toast(kind === 'exp' ? 'Spesa duplicata' : 'Trasferimento duplicato', () => {
-        const dd = db.days[state.day]; if (!dd) return;
-        dd[kind === 'exp' ? 'exp' : 'trf'] = dd[kind === 'exp' ? 'exp' : 'trf'].filter(y => y.id !== copy.id); pruneDay(state.day); save(); render();
+        const dd = db.days[dk]; if (!dd) return;
+        dd[kind === 'exp' ? 'exp' : 'trf'] = dd[kind === 'exp' ? 'exp' : 'trf'].filter(y => y.id !== copy.id); pruneDay(dk); save(); render();
       });
     };
   });
@@ -937,6 +983,10 @@ app.addEventListener('click', e => {
   else if (a === 'mprev') { state.mo = addMonths(state.mo, -1); render(); }
   else if (a === 'mnext') { state.mo = addMonths(state.mo, 1); render(); }
   else if (a === 'mtoday') { state.mo = monthStart(todayKey()); render(); }
+  else if (a === 'drill') openDrill(b.dataset.sub);
+  else if (a === 'drillback') closeDrill();
+  else if (a === 'gotoday') { closeDrill(); state.day = b.dataset.day; state.tab = 'day'; render(); }
+  else if (a === 'editx') openEntrySheet('exp', b.dataset.id, undefined, b.dataset.day);
   else if (a === 'backup') doBackup();
   else if (a === 'backupfile') doBackup(true);
   else if (a === 'restore') $('#restoreFile').click();
@@ -973,7 +1023,7 @@ app.addEventListener('input', e => {
   if (t.dataset.refl) { ensureDay(state.day).refl[t.dataset.refl] = t.value; pruneDay(state.day); save(); }
   else if (t.dataset.wtext) { (db.weeks[state.wk] ||= {})[t.dataset.wtext] = t.value; save(); }
 });
-$('#nav').addEventListener('click', e => { const b = e.target.closest('[data-tab]'); if (b) { state.tab = b.dataset.tab; state.recEdit = false; render(); updateTotals(); } });
+$('#nav').addEventListener('click', e => { const b = e.target.closest('[data-tab]'); if (b) { if (state.drill) closeDrill(); state.tab = b.dataset.tab; state.recEdit = false; render(); updateTotals(); } });
 $('#fab').addEventListener('click', () => openExpSheet());
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; if (state.tab === 'set') render(); });
 
@@ -1066,7 +1116,7 @@ async function unlock() {
     lockEl.hidden = true; lockEl.innerHTML = ''; locked = false;
     document.documentElement.classList.remove('curtain');
     $('#nav').hidden = false;
-    state.day = todayKey(); state.wk = mondayOf(todayKey()); state.mo = monthStart(todayKey()); state.lastToday = todayKey();
+    state.day = todayKey(); state.wk = mondayOf(todayKey()); state.mo = monthStart(todayKey()); state.lastToday = todayKey(); state.drill = null;
     render(); updateTotals();
     navigator.storage?.persist?.();
     if (subsAdded) { toast(`Aggiunte ${subsAdded} nuove voci di spesa: le trovi nel menù Categoria`); subsAdded = 0; }
