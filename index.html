@@ -186,7 +186,29 @@ const DEFAULT_SUBS = [
   {id: 'salute', name: 'Salute e farmacia', cat: 'S'},
   {id: 'famiglia', name: 'Famiglia e figli', cat: 'S'}
 ];
-const APP_VERSION = 'v5';
+/* v6: voci per Svago, Cultura ed Extra. Regola: prevedibile o ricorrente = S, imprevisto o extra = E */
+const SUBS_V6 = [
+  {id: 'sigarette', name: 'Sigarette', cat: 'V'},
+  {id: 'liquido', name: 'Liquido sigarette', cat: 'V'},
+  {id: 'ristorante', name: 'Ristorante e pizzeria', cat: 'V'},
+  {id: 'bar', name: 'Bar e caffè', cat: 'V'},
+  {id: 'uscite', name: 'Uscite e tempo libero', cat: 'V'},
+  {id: 'shopping', name: 'Shopping e sfizi', cat: 'V'},
+  {id: 'libri', name: 'Libri e riviste', cat: 'C'},
+  {id: 'film', name: 'Film, serie e streaming', cat: 'C'},
+  {id: 'corsi', name: 'Corsi e formazione', cat: 'C'},
+  {id: 'sport', name: 'Sport e palestra', cat: 'C'},
+  {id: 'cura', name: 'Cura della persona', cat: 'C'},
+  {id: 'mostre', name: 'Mostre, musei e concerti', cat: 'C'},
+  {id: 'regali', name: 'Regali', cat: 'E'},
+  {id: 'noah', name: 'Extra Noah', cat: 'E'},
+  {id: 'macchina', name: 'Macchina (imprevisti)', cat: 'E'},
+  {id: 'casaimprev', name: 'Casa (imprevisti)', cat: 'E'},
+  {id: 'saluteimprev', name: 'Salute (cure straordinarie)', cat: 'E'},
+  {id: 'viaggi', name: 'Viaggi e vacanze', cat: 'E'}
+];
+let subsAdded = 0;
+const APP_VERSION = 'v6';
 const KEY = 'kakebo.v1', PIN_KEY = 'kakebo.pin', FAIL_KEY = 'kakebo.fail';
 
 /* denaro: sempre in centesimi (interi) per evitare errori di arrotondamento */
@@ -228,6 +250,15 @@ const fmtDayName = k => new Intl.DateTimeFormat('it-IT', {weekday:'short', timeZ
 /* =====================  dati  ===================== */
 function norm(d) {
   d = d && typeof d === 'object' ? d : {};
+  const settings = Object.assign({lastBackup: null, lastMethod: 'conto', lastCat: 'S', lastSub: null, lockSec: 60}, d.settings);
+  const subs = Array.isArray(d.subs) ? d.subs : DEFAULT_SUBS.map(x => ({...x}));
+  // migrazione una tantum: aggiunge le voci della v6 senza duplicare (per id o per nome) e senza reinserire quelle eliminate dopo
+  if ((settings.subsSeed || (Array.isArray(d.subs) ? 5 : 0)) < 6) {
+    let n = 0;
+    for (const x of SUBS_V6) if (!subs.some(z => z.id === x.id || String(z.name).toLowerCase() === x.name.toLowerCase())) { subs.push({...x}); n++; }
+    settings.subsSeed = 6;
+    if (Array.isArray(d.subs)) subsAdded += n;
+  }
   return {
     v: 1,
     days: d.days || {},
@@ -235,8 +266,8 @@ function norm(d) {
     rate: Array.isArray(d.rate) && d.rate.length === 3 ? d.rate.map(Boolean) : [true, true, true],
     rateLog: Array.isArray(d.rateLog) && d.rateLog.length === 3 ? d.rateLog : [null, null, null],
     recur: Array.isArray(d.recur) ? d.recur : [],
-    subs: Array.isArray(d.subs) ? d.subs : DEFAULT_SUBS.map(x => ({...x})),
-    settings: Object.assign({lastBackup: null, lastMethod: 'conto', lastCat: 'S', lastSub: null, lockSec: 60}, d.settings)
+    subs,
+    settings
   };
 }
 function load() { try { return norm(JSON.parse(localStorage.getItem(KEY))); } catch (e) { return norm({}); } }
@@ -873,7 +904,7 @@ function doRestore(file) {
       if (!d || typeof d.days !== 'object' || d.v !== 1) throw new Error('formato non riconosciuto');
       const n = Object.keys(d.days).length;
       if (!confirm(`Sostituire i dati attuali con il backup (${n} giorni registrati)?`)) return;
-      db = norm(d); save(); state.day = todayKey(); state.wk = mondayOf(todayKey()); render(); toast('Backup ripristinato');
+      db = norm(d); subsAdded = 0; save(); state.day = todayKey(); state.wk = mondayOf(todayKey()); render(); toast('Backup ripristinato');
     } catch (err) { toast('File non valido: ' + err.message); }
   };
   rd.readAsText(file);
@@ -1038,6 +1069,7 @@ async function unlock() {
     state.day = todayKey(); state.wk = mondayOf(todayKey()); state.mo = monthStart(todayKey()); state.lastToday = todayKey();
     render(); updateTotals();
     navigator.storage?.persist?.();
+    if (subsAdded) { toast(`Aggiunte ${subsAdded} nuove voci di spesa: le trovi nel menù Categoria`); subsAdded = 0; }
     if (first && !Object.keys(db.days).length) openBalSheet();      // primo avvio: saldi iniziali
   } finally { unlocking = false; }
 }
