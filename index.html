@@ -212,7 +212,7 @@ const SUBS_V6 = [
   {id: 'viaggi', name: 'Viaggi e vacanze', cat: 'E'}
 ];
 let subsAdded = 0;
-const APP_VERSION = 'v7';
+const APP_VERSION = 'v8';
 const KEY = 'kakebo.v1', PIN_KEY = 'kakebo.pin', FAIL_KEY = 'kakebo.fail';
 
 /* denaro: sempre in centesimi (interi) per evitare errori di arrotondamento */
@@ -993,7 +993,7 @@ app.addEventListener('click', e => {
   else if (a === 'chpin') changePin();
   else if (a === 'install') { installEvt.prompt(); installEvt = null; }
   else if (a === 'wipe') {
-    if (confirm('Cancellare TUTTI i dati dal telefono? Fai prima un backup.') && confirm('Sei sicuro? L\'operazione non si può annullare.')) {
+    if (typedConfirm('ATTENZIONE: stai per cancellare TUTTI i dati dal telefono. ' + lastBackupText() + ' Fai prima un backup.')) {
       localStorage.removeItem(KEY); db = norm({}); state.day = todayKey(); render(); toast('Dati cancellati');
     }
   }
@@ -1101,8 +1101,16 @@ async function changePin() {
   lockEl.hidden = true;
   toast(ok ? 'PIN cambiato' : 'PIN non modificato');
 }
+function typedConfirm(msg) {
+  const r = prompt(msg + '\n\nPer confermare scrivi CANCELLA (tutto maiuscolo o minuscolo). Qualsiasi altra cosa annulla.');
+  return !!r && r.trim().toUpperCase() === 'CANCELLA';
+}
+function lastBackupText() {
+  try { const t = JSON.parse(localStorage.getItem(KEY) || '{}').settings?.lastBackup;
+    return t ? 'Ultimo backup: ' + new Date(t).toLocaleDateString('it-IT', {day: 'numeric', month: 'long'}) + '.' : 'Nessun backup fatto finora.'; } catch (e) { return ''; }
+}
 function forgotPin() {
-  if (confirm('Il PIN non si può recuperare. Posso cancellare i dati locali e ripartire da zero: potrai poi ripristinare un backup da Impostazioni. Procedere?')) {
+  if (typedConfirm('ATTENZIONE: il PIN non si può recuperare. Proseguendo CANCELLI TUTTI I DATI di questo telefono; potrai solo ripristinare un backup da Impostazioni. ' + lastBackupText())) {
     localStorage.removeItem(KEY); localStorage.removeItem(PIN_KEY); localStorage.removeItem(FAIL_KEY); location.reload();
   }
 }
